@@ -3529,7 +3529,7 @@ function seedV9(){
    O-17 čtečky (ESP32-C3 + 2× RC522, ID → funkce, jedna čtečka / kombi), O-16 sklo u pípy,
    osvětlení čteček (LED), ovladač čtečky přes Web Serial, start „načisto“, vypínatelná simulace
    ========================================================= */
-const APP_VER = '12.7', APP_DATE = '2026-12-24', FW_MIN = '1.1';
+const APP_VER = '12.8', APP_DATE = '2026-12-24', FW_MIN = '1.1';
 const verLt = (a,b) => { const x=String(a).split('.').map(Number), y=String(b).split('.').map(Number); for (let i=0;i<Math.max(x.length,y.length);i++){ if ((x[i]||0)!==(y[i]||0)) return (x[i]||0)<(y[i]||0); } return false; };   /* 10.1: číselné porovnání verzí (kontrola 2.11) */
 document.title = `Čárky – DEMO v${APP_VER}`;
 document.head.insertAdjacentHTML('beforeend', `<style>
@@ -5062,6 +5062,223 @@ A.citSet = function(b){ const m=topM(), id=m.id, s=b.dataset.s, k=b.dataset.k, d
   c[s][k] = k==='f' ? Math.max(0, Math.min(1000, c[s][k] + d*25)) : Math.max(0, Math.min(7, c[s][k] + d));
   LOC.readers[id].cit=c; saveLoc(); const r=Readers.byId(id); if (r){ Readers.cmd(r, `GAIN ${c[s].hi} ${c[s].lo} ${s}`); Readers.cmd(r, `FILTR ${c[s].f} ${s}`); } render(); };
 
+/* =========================================================
+   v12.8 (28. 12. 2026) – diskuse-2026-12-28-S07-hesla-scoty-export.md
+   1 vše bez hesla · 2 S-07 strom + přidat/odebrat/přejmenovat/kopírovat · 3 S-12 ± naskladnit
+   4 S-15 sčoty · 5 S-04 storno menší + export · 6 O-35 export · 7 historie
+   ========================================================= */
+document.head.insertAdjacentHTML('beforeend', `<style>
+.s7r{display:grid;grid-template-columns:52px 1fr;gap:4px;flex:none}.s7r .b{min-height:52px}
+.s7r .s7n{justify-content:flex-start;gap:10px}.s7r.sel .s7n{outline:4px solid #2f7d1f;outline-offset:-4px;background:#fff1a6!important}
+.s7r small{opacity:.75}.s7r .ico{font-size:1.3rem}
+.s7tools{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:6px;flex:none}.s7tools .b{min-height:62px;justify-content:center;text-align:center;flex-direction:column;line-height:1.15}
+.s12pm{display:grid;grid-template-columns:34px 1fr 34px;gap:2px;min-width:0}.s12pm .pmb{font-size:1.35rem;font-weight:800;padding:0;justify-content:center;min-width:0}
+.s12pm .s12c{min-width:0;flex-direction:column;justify-content:center;line-height:1.1}.pmd{color:#0b6b0b}.pmd.neg{color:#b00}
+.s12save{display:grid;grid-template-columns:1fr auto auto;gap:6px;align-items:center;margin:4px 0}.s12save .b{min-height:48px;padding:0 18px}
+.s15k{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;flex:none}.s15k .b{display:block;min-height:0;padding:8px 10px}.s15k .b small{display:block;opacity:.8}.s15k .b b{font-size:1.35rem}
+.s15t{width:100%;border-collapse:collapse;font-size:.92rem}.s15t td,.s15t th{padding:4px 8px;border-bottom:1px solid rgba(0,0,0,.12);text-align:left}.s15t .r{text-align:right}
+.s15h{font-weight:800;margin:10px 0 4px}.s15box{background:rgba(255,255,255,.55);border-radius:12px;padding:6px 10px;flex:none}
+.o35l{display:grid;grid-template-columns:1fr 1fr;gap:6px}.o35l .b{min-height:64px;display:block;text-align:left}
+</style>`);
+
+/* ---------- 1. hesla: ve výchozím stavu smí všichni všechno ---------- */
+{ const _cd = cfgDefaults; cfgDefaults = function(c){ c=_cd(c);
+    if (!c.v128){ c.v128=1; for (const k of Object.keys(c.prava||{})) for (const r of ROLE_ORD) c.prava[k][r]=true; c.roleHeslo=false; }
+    return c; }; }
+function migrateV128(){ if (D.cfg.v128) return; D.cfg = cfgDefaults(D.cfg); stamp(D.cfg); }
+permOk = function(perm){ if (perm==='role') return !D.cfg.roleHeslo; return pv(perm,'obsluha')==='ano'; };
+{ const _nr = needRole; needRole = fn => !D.cfg.roleHeslo ? fn() : _nr(fn); }
+{ const _s9 = PAGES.S09; PAGES.S09 = () => _s9().replace('<div class="setsec"><div class="ftitle">oprávnění',
+    sec('hesla', setBtn('změna rolí, hesel a oprávnění, úpravy S-07', D.cfg.roleHeslo?'🔒 pod heslem Hospodského':'bez hesla', 'rh9')) + '<div class="setsec"><div class="ftitle">oprávnění'); }
+A.rh9 = function(){ const go = () => { D.cfg.roleHeslo=!D.cfg.roleHeslo; stamp(D.cfg); save(); render(); };
+  if (D.cfg.roleHeslo) return needRole(go);
+  if (!hasBoss()){ toast('Nejdřív nastavte heslo Hospodskému (host → role Hospodský → heslo), jinak by nešlo nic odemknout.', 4500); return; } go(); };
+
+/* ---------- 2. S-07 strom ---------- */
+const s7rec = id => D.hospody.find(x=>x.id===id) || (D.poradatele||[]).find(x=>x.id===id) || D.akce.find(x=>x.id===id) || D.bary.find(x=>x.id===id);
+function s7kids(id){ const k=setKind(id), L=x=>x.filter(y=>!y.deleted);
+  if (k==='hospoda') return [...L(D.poradatele||[]).filter(p=>p.hospoda===id), ...L(D.akce).filter(a=>!a.por && a.hospoda===id)];
+  if (k==='pořadatel') return L(D.akce).filter(a=>a.por===id);
+  if (k==='akce') return L(D.bary).filter(b=>b.akce===id);
+  return []; }
+const S7ADD = {'':'hospodu', hospoda:'pořadatele', 'pořadatel':'akci', akce:'bar', bar:'bar do téže akce'};
+const S7ICO = {hospoda:'🏠', 'pořadatel':'🤝', akce:'🎪', bar:'🍺'};
+PAGES.S07 = () => { const cb=curBarId(), sel=U.s7sel && s7rec(U.s7sel) && !s7rec(U.s7sel).deleted ? U.s7sel : '', shut=U.s7shut||(U.s7shut=new Set()), rows=[];
+  const kus = id => D.stock.filter(k=>k.owner===id && !k.deleted && k.state!=='došlo').reduce((a,k)=>a+(k.state==='na skladě'?(k.pocet||1):1),0);
+  const walk = (o, lvl) => { const k=setKind(o.id), kids=s7kids(o.id), open=!shut.has(o.id);
+    const st = k==='pořadatel' ? '' : o.closed ? ' · <b style="color:#b00">ZAVŘENO</b>' : ' · otevřeno';
+    const n = k==='hospoda' ? '' : ` · ${kus(o.id)} ks na skladě`;
+    rows.push(`<div class="s7r ${sel===o.id?'sel':''}"><button class="b i-yel cen" data-a="s7tog" data-id="${o.id}" ${kids.length?'':'disabled style="opacity:.35"'}>${kids.length?(open?'▾':'▸'):'·'}</button>
+      <button class="b ${o.id===cb?'f-grn':'i-yel'} s7n" style="padding-left:${12+lvl*34}px" data-a="s7sel" data-id="${o.id}"><span class="ico">${S7ICO[k]}</span><span><b>${esc(o.name)}</b> <small>${k}${st}${n}${o.id===cb?' · ✔ aktivní bar tohoto tabletu':''}</small></span></button></div>`);
+    if (open) for (const c of kids) walk(c, lvl+1); };
+  for (const h of D.hospody.filter(x=>!x.deleted)) walk(h, 0);
+  const sk = sel ? setKind(sel) : '', del = U.armed==='s7del';
+  const tools = `<div class="s7tools">
+     <button class="b f-grn" data-a="s7add">+ přidat<small>${S7ADD[sk]}${sel?' · do: '+esc(sk==='bar'?setName(parentOf(sel)):setName(sel)):''}</small></button>
+     <button class="b f-red ${del?'armed':''}" style="color:#fff" data-a="s7del" ${sel?'':'disabled'}>${del?'OPRAVDU odebrat? (2/2)':'odebrat (1/2)'}<small>${sel?esc(setName(sel)):'vyberte v stromu'}</small></button>
+     <button class="b i-yel" data-a="s7ren2" ${sel?'':'disabled'}>přejmenovat<small>${sel?esc(setName(sel)):'vyberte v stromu'}</small></button>
+     <button class="b i-yel" data-a="s7copy" ${sel?'':'disabled'}>kopírovat<small>${sel?'i s podřízenými a cenami':'vyberte v stromu'}</small></button>
+     <button class="b i-yel" data-a="s7act2" ${sk==='bar' && sel!==cb?'':'disabled'}>nastavit jako aktivní bar<small>${sk==='bar'?(sel===cb?'už je aktivní':esc(setName(sel))):'vyberte bar'}</small></button></div>`;
+  return statusBar() + pageHead('f-yel', 'hospoda / pořadatel / akce / bar', 'S-07', `<div class="b i-yel" style="min-height:36px">klepněte na řádek = výběr · ▾ / ▸ = rozbalit · „přidat“ přidá pod vybraný řádek (nic nevybráno = nová hospoda) · aktivní bar je nastavení TOHOTO tabletu</div>`) +
+    `<div class="fr f-yel" style="flex:1;min-height:0;display:flex;flex-direction:column"><div class="list scroll" style="flex:1">${rows.join('')}</div>${tools}</div>` + bottomBack(); };
+ARMKEEP.add('s7del');
+Object.assign(A, {
+  s7sel(b){ const id=b.dataset.id; U.s7sel = U.s7sel===id ? '' : id; U.armed=null; render(); },
+  s7tog(b){ const s=U.s7shut||(U.s7shut=new Set()), id=b.dataset.id; s.has(id) ? s.delete(id) : s.add(id); render(); },
+  s7add(){ if (!guard('edit')) return; need('role', () => { const sel=U.s7sel && s7rec(U.s7sel) ? U.s7sel : '', k=sel?setKind(sel):''; let r;
+      if (!k){ r={id:newId('H'), name:'Nová hospoda'}; D.hospody.push(r); }
+      else if (k==='hospoda'){ D.poradatele=D.poradatele||[]; r={id:newId('P'), hospoda:sel, name:'Nový pořadatel'}; D.poradatele.push(r); }
+      else if (k==='pořadatel'){ r={id:newId('A'), hospoda:porOf(sel).hospoda, por:sel, name:'Nová akce'}; D.akce.push(r); }
+      else { const a = k==='akce' ? sel : barOf(sel).akce; r={id:newId('B'), akce:a, name:'Nový bar'}; D.bary.push(r); }
+      stamp(r); const up=parentOf(r.id); if (up) (U.s7shut||new Set()).delete(up); U.s7sel=r.id; save();
+      openText({title:`název – nový ${setKind(r.id)}`, value:r.name, ok:'ulož', kind:'s7ren', id:r.id, cap:true}); }); },
+  s7ren2(){ if (U.s7sel) A.s7ren({dataset:{id:U.s7sel}}); },
+  s7act2(){ if (U.s7sel && setKind(U.s7sel)==='bar') A.s7act({dataset:{id:U.s7sel}}); },
+  s7del(){ const id=U.s7sel; if (!id || !guard('edit')) return; const ids=descOf(id), k=setKind(id);
+    if (k==='hospoda' && D.hospody.filter(x=>!x.deleted).length<2){ toast('Poslední hospodu nelze odebrat.'); return; }
+    if (ids.includes(curBarId())){ toast('Je tu aktivní bar tohoto tabletu – nejdřív nastavte jiný aktivní bar.', 3500); return; }
+    if (D.log.some(l=>l.type==='objednávka' && !l.storno && !l.deleted && !l.paid && !l.odpis && ids.includes(l.bar))){ toast(`${esc(setLong(id))} má nezaplacené položky (lístky / dluhy) – nejdřív je vyrovnejte.`, 4000); return; }
+    if (D.stock.some(k=>!k.deleted && k.state!=='došlo' && ids.includes(k.owner))){ const up=parentOf(id);
+      toast(`${esc(setLong(id))} má sklad – nejdřív ho převeďte o úroveň výš${up?' (otevírám převod)':''}, i u podřízených.`, 4500);
+      if (up && D.stock.some(k=>!k.deleted && k.state!=='došlo' && k.owner===id)) o30open(id, up, '', true); return; }
+    arm('s7del', () => need('role', () => { for (const x of ids){ const r=s7rec(x); if (r){ r.deleted=true; stamp(r); } }
+      U.s7sel=parentOf(id)||''; save(); toast(`Odebráno: ${esc(setLong(id))}${ids.length>1?` (+ ${ids.length-1} podřízených)`:''}.`); render(); })); },
+  s7copy(){ const id=U.s7sel; if (!id || !guard('edit')) return; need('role', () => { const map={};
+      const clone = (src, parent, top) => { const k=setKind(src.id), n=Object.assign({}, src);
+        delete n.upd; delete n.dev; n.id=newId({hospoda:'H','pořadatel':'P',akce:'A',bar:'B'}[k]); if (top) n.name=src.name+' (kopie)'; n.closed=false; n.closedTs=null;
+        if (k==='pořadatel') n.hospoda=parent; if (k==='akce'){ if (src.por){ n.por=parent; n.hospoda=porOf(parent)?.hospoda||src.hospoda; } else n.hospoda=parent; } if (k==='bar') n.akce=parent;
+        const kids=s7kids(src.id); ({hospoda:D.hospody,'pořadatel':D.poradatele,akce:D.akce,bar:D.bary})[k].push(stamp(n)); map[src.id]=n.id;
+        for (const c of kids) clone(c, n.id, false); return n; };
+      const n = clone(s7rec(id), parentOf(id), true);
+      for (const r of (D.setp||[]).filter(r=>!r.deleted && map[r.set])){ const c=Object.assign({}, r, {id:newId('Q'), set:map[r.set], zdroj: map[r.zdroj]||r.zdroj}); delete c.upd; delete c.dev; D.setp.push(stamp(c)); }
+      U.s7sel=n.id; save(); toast(`Zkopírováno: ${esc(setLong(id))} → „${esc(n.name)}“ (${Object.keys(map).length} množin, ceny a nabídka; bez skladu a objednávek).`, 4000);
+      openText({title:`název kopie (${setKind(n.id)})`, value:n.name, ok:'ulož', kind:'s7ren', id:n.id, cap:true}); }); },
+});
+
+/* ---------- 3. S-12 ± naskladnit / odepsat plné kusy ---------- */
+const s12target = S => S.mode==='celkem' ? S.H : ({H:S.H, P:S.P, A:S.A, B:S.B})[S.mode];
+const s12unit = key => (D.stock.find(k=>keyOf(k)===key)||{}).unit || '';
+{ const _s12 = PAGES.S12; PAGES.S12 = () => { let h=_s12(); const S=s12sel2(), t=s12target(S), P=U.s12p||(U.s12p={}); if (!t) return h;
+    h = h.replace(new RegExp(`<button class="b i-drk s12c([^"]*)" data-a="s12cell" data-s="${t}" data-k="([^"]+)">([\\s\\S]*?)</button>`, 'g'), (x, cls, key, txt) => {
+      const d=P[key+'@'+t]||0, c=cellOf(key, t), nt = d ? cellTxt(c.n+d, c.nn, c.rem, s12unit(key))+`<br><b class="pmd ${d<0?'neg':''}">${d>0?'+':''}${d} ks</b>` : txt;
+      return `<div class="s12pm"><button class="b i-drk pmb" data-a="s12pm" data-v="-1" data-k="${key}">−</button><button class="b i-drk s12c${cls}" data-a="s12cell" data-s="${t}" data-k="${key}">${nt}</button><button class="b i-drk pmb" data-a="s12pm" data-v="1" data-k="${key}">+</button></div>`; });
+    const pend = Object.entries(P).filter(([,v])=>v);
+    if (pend.length){ const sum=pend.reduce((a,[,v])=>a+v,0);
+      h = h.replace('<div class="muted cen" style="font-size:.78rem', `<div class="s12save"><div class="b f-yel" style="display:block;min-height:0">neuložené změny skladu: ${pend.length} položek (${sum>0?'+':''}${sum} ks) – + naskladní plný kus za poslední nákupní cenu, − odepíše plný kus</div><button class="b f-red" style="color:#fff" data-a="s12pmX">zrušit</button><button class="b f-grn" data-a="s12pmOk">uložit změny (${pend.length})</button></div><div class="muted cen" style="font-size:.78rem`); }
+    return h.replace('→ ← = rychlý převod', '→ ← = rychlý převod · − + = naskladnit / odepsat plné kusy ve zvolené množině'); }; }
+Object.assign(A, {
+  s12pm(b){ const S=s12sel2(), t=s12target(S), key=b.dataset.k, P=U.s12p||(U.s12p={}), id=key+'@'+t, c=cellOf(key, t);
+    const v=(P[id]||0) + +b.dataset.v; if (c.n+v < 0){ beepErr(); toast('Víc plných kusů tu není – načatý kus se odepisuje přes DOŠLO.'); return; }
+    P[id]=Math.min(999, v); if (!P[id]) delete P[id]; render(); },
+  s12pmX(){ U.s12p={}; render(); },
+  s12pmOk(){ if (!guard('edit')) return; const P=U.s12p||{}; let plus=0, minus=0;
+    for (const [id, d] of Object.entries(P)){ if (!d) continue; const [key, set]=id.split('@'), [pid, sz]=key.split('|'), ref=D.stock.find(k=>keyOf(k)===key);
+      if (d>0){ const buy=(D.stock.filter(k=>keyOf(k)===key && +k.buy).at(-1)||{}).buy || 0;
+        D.stock.push(stamp({id:newId('K'), pid, owner:set, pour:'', size:+sz, unit:ref?.unit||'ks', pocet:d, remaining:+sz, state:'na skladě', opened:null, emptied:null, buy, ctecka:'', used0:0})); plus+=d; }
+      else { let n=-d; for (const k of D.stock.filter(k=>!k.deleted && k.owner===set && keyOf(k)===key && k.state==='na skladě')){ if (!n) break;
+          const take=Math.min(n, k.pocet||1); k.pocet=(k.pocet||1)-take; n-=take; minus+=take; if (k.pocet<=0){ k.pocet=0; k.deleted=true; k.odpis=true; k.odpisTs=now(); } stamp(k); } } }
+    U.s12p={}; save(); toast(`📦 Sklad uložen: naskladněno ${plus} ks, odepsáno ${minus} ks.`); render(); },
+});
+
+/* ---------- 4. S-15 sčoty ---------- */
+const S15T = [['den','dnes'],['2d','2 dny'],['7d','7 dní'],['vse','vše']];
+function s15from(){ const t=U.s15t||'vse', d=new Date(); d.setHours(0,0,0,0); return t==='den' ? +d : t==='2d' ? +d-864e5 : t==='7d' ? +d-6*864e5 : 0; }
+function s15scope(){ const S=s12sel2(), id=S.mode==='celkem' ? '' : ({H:S.H, P:S.P, A:S.A, B:S.B})[S.mode];
+  const ids = id ? descOf(id) : D.hospody.filter(h=>!h.deleted).flatMap(h=>descOf(h.id));
+  return {S, id, ids, bars:ids.filter(x=>setKind(x)==='bar'), name: id ? setLong(id) : 'celkem (všechny hospody)', withH: S.mode==='celkem' || S.mode==='H'}; }
+const s15lit = lab => { const m=String(lab||'').replace(',','.').match(/([\d.]+)\s*(ml|cl|dl|l)\b/i); if (!m) return 0; return +m[1] * ({ml:.001, cl:.01, dl:.1, l:1})[m[2].toLowerCase()]; };
+const s15vol = l => l.ks * s15lit(l.label);
+function s15calc(){ const sc=s15scope(), from=s15from(), S=a=>a.reduce((x,l)=>x+l.ks*l.price,0), inB=x=>sc.bars.includes(x);
+  const L = D.log.filter(l=>l.type==='objednávka' && !l.storno && !l.deleted && inB(l.bar) && l.ts>=from);
+  const openIds=new Set(); for (const g of D.guests){ const s=openSession(g.id); if (s) for (const l of s.lines) openIds.add(l.id); }
+  const unp=L.filter(l=>!l.paid && !l.odpis);
+  const prij = S(D.log.filter(l=>l.paid && !l.odpis && !l.storno && !l.deleted && inB(l.paidBar||l.bar) && (l.paidTs||l.ts)>=from)) + D.pays.filter(p=>!p.deleted && !p.done && p.kind!=='odpis' && inB(p.bar) && p.ts>=from).reduce((a,p)=>a+p.amount,0);
+  const mv=(D.moves||[]).filter(m=>!m.deleted && m.ts>=from && (sc.ids.includes(m.from) || sc.ids.includes(m.to)));
+  const items={}; for (const l of L){ const k=l.name+' '+l.label; const o=items[k]||(items[k]={name:l.name, label:l.label, ks:0, kc:0, vol:0}); o.ks+=l.ks; o.kc+=l.ks*l.price; o.vol+=s15vol(l); }
+  const hosts={}; for (const l of L){ const o=hosts[l.guestId||'']||(hosts[l.guestId||'']={g:l.guestId, kc:0, zapl:0}); o.kc+=l.ks*l.price; if (l.paid && !l.odpis) o.zapl+=l.ks*l.price; }
+  const pieces=D.stock.filter(k=>!k.deleted && inB(k.pour) && (k.opened||0)>=from && (k.state==='otevřeno' || k.state==='došlo')).map(k=>{ const sold=D.log.filter(l=>l.piece===k.id && !l.storno && !l.deleted).reduce((a,l)=>a+s15vol(l),0);
+    return {k, used: k.state==='došlo' ? k.size : usedOf(k), sold}; });
+  const rzs=sc.withH ? D.rezie.filter(r=>!r.deleted && r.listekHospoda) : [];
+  return { sc, from, L, trzba:S(L), vst:S(L.filter(l=>l.kind==='vstupné')), rezV:S(L.filter(l=>l.kind==='režie')), zapl:S(L.filter(l=>l.paid && !l.odpis)), odpis:S(L.filter(l=>l.odpis)),
+    otevr:S(unp.filter(l=>openIds.has(l.id))), dluh:S(unp.filter(l=>!openIds.has(l.id))), prij, mv, prevKc:mv.reduce((a,m)=>a+(m.cena||0),0), ztrKc:mv.filter(m=>sc.ids.includes(m.from)).reduce((a,m)=>a+(m.ztrataKc||0),0),
+    nevyr: prevodDebts().filter(x=>sc.ids.includes(x.to) || sc.ids.includes(x.from)), items:Object.values(items).sort((a,b)=>b.kc-a.kc), hosts:Object.values(hosts).sort((a,b)=>b.kc-a.kc), pieces,
+    rezN: rzs.reduce((a,r)=>a+(+r.castka||0)*(r.k==='produkty'?0:1),0), rzs }; }
+PAGES.S15 = () => { const c=s15calc(), S=c.sc.S, mode=S.mode, t=U.s15t||'vse';
+  const selB = (v, lbl, id) => `<button class="b i-yel ${mode===v?'on2':''}" data-a="s12mode" data-v="${v}">${lbl}${id?`<br><small>${esc(setName(id))} ▾</small>`:''}</button>`;
+  const K = (l, v, s='') => `<div class="b i-yel"><small>${l}</small><b>${v}</b>${s?`<small>${s}</small>`:''}</div>`;
+  const tr = (cells, h) => `<tr>${cells.map((x,i)=>`<${h?'th':'td'} class="${i?'r':''}">${x}</${h?'th':'td'}>`).join('')}</tr>`;
+  const body = `<div class="s15k">${K('tržba', kc(c.trzba), `${c.L.length} položek`)}${K('zaplaceno', kc(c.zapl), `přijato na těchto barech ${kc(c.prij)}`)}${K('otevřené lístky', kc(c.otevr))}${K('dluhy', kc(c.dluh))}
+      ${K('odepsáno (ztráta)', kc(c.odpis))}${K('z toho vstupné', kc(c.vst))}${K('režie', c.sc.withH?kc(c.rezN):'—', c.sc.withH?`vybráno od hostů ${kc(c.rezV)}`:'jen za hospodu')}${K('převody', kc(c.prevKc), `${c.mv.length}× · ztráty ${kc(c.ztrKc)}`)}</div>
+    <div class="s15box"><div class="s15h">prodej po položkách</div><table class="s15t">${tr(['položka','ks','objem','Kč'],1)}${c.items.map(i=>tr([esc(i.name+' '+i.label), i.ks, i.vol?fq(Math.round(i.vol*100)/100)+' l':'', kc(i.kc)])).join('')||tr(['—','','',''])}</table></div>
+    <div class="s15box"><div class="s15h">načaté a dotočené kusy – vytočeno × prodáno</div><table class="s15t">${tr(['kus','objem','vytočeno','prodáno','rozdíl'],1)}${c.pieces.map(p=>tr([`${esc(product(p.k.pid)?.name||'?')} · ${esc(setName(p.k.pour))}${p.k.state==='došlo'?' · došlo':''}`, `${fq(p.k.size)} ${p.k.unit}`, fq(Math.round(p.used*100)/100), fq(Math.round(p.sold*100)/100), `<b style="color:${p.used-p.sold>0.05?'#b00':'inherit'}">${fq(Math.round((p.used-p.sold)*100)/100)}</b>`])).join('')||tr(['—','','','',''])}</table></div>
+    <div class="s15box"><div class="s15h">převody a nevyrovnané dluhy z převodů</div><table class="s15t">${tr(['převod','cena','stav'],1)}${c.mv.map(m=>tr([`${fdt(m.ts)} · ${m.nac?'načatý':m.ks+'×'} ${esc(product(m.pid)?.name||'?')} · ${esc(setName(m.from))} → ${esc(setName(m.to))}`, kc(m.cena||0), m.cena?(m.paid?'zaplaceno':'<b>NEZAPLACENO</b>'):''])).join('')||tr(['—','',''])}
+      ${c.nevyr.map(x=>tr([`<b>${esc(setLong(x.to))} dluží ${esc(setLong(x.from))}</b>`, `<b>${kc(x.sum)}</b>`, ''])).join('')}</table></div>
+    <div class="s15box"><div class="s15h">hosté – útrata</div><table class="s15t">${tr(['host','útrata','zaplaceno','nezaplaceno'],1)}${c.hosts.map(o=>tr([esc(o.g?(guest(o.g)?.name||'?'):'bez hosta'), kc(o.kc), kc(o.zapl), kc(o.kc-o.zapl)])).join('')||tr(['—','','',''])}</table></div>`;
+  return statusBar() + pageHead('f-yel', `sčoty <small>· ${esc(c.sc.name)} · ${S15T.find(x=>x[0]===t)[1]}</small>`, 'S-15', `<div style="display:flex;flex-direction:column;gap:4px;flex:1">
+      <div class="s12sel">${selB('celkem','celkem')}${selB('H','hospoda', S.H)}${selB('P','pořadatel', S.P)}${selB('A','akce', S.A)}${selB('B','bar', S.B)}</div>
+      <div class="tabs" style="grid-template-columns:repeat(4,1fr) 1.3fr 1.3fr 1.3fr">${S15T.map(([k,l])=>`<button class="b i-yel cen ${t===k?'on2':''}" data-a="s15t" data-v="${k}">${l}</button>`).join('')}
+        <button class="b f-act cen" data-a="o30all2" data-z="${curBar()?.id}" data-d="${curBar()?.akce}">sklad baru → akce</button><button class="b f-act cen" data-a="o34go">Dluhy → převody</button><button class="b f-grn cen" data-a="o35"><b>export</b></button></div></div>`) +
+    `<div class="fr f-yel" style="flex:1;min-height:0"><div class="list scroll" style="gap:8px">${body}</div></div>` + bottomBack(); };
+A.s15t = function(b){ U.s15t=b.dataset.v; render(); };
+
+/* ---------- 5. S-04: storno menší, export, sčoty, historie ---------- */
+{ const _s4 = PAGES.S04; PAGES.S04 = () => _s4()
+    .replace('style="grid-row:1/4;grid-column:2;color:#fff" data-a="go" data-p="S14">storno</button>', 'style="grid-row:1/3;grid-column:2;color:#fff" data-a="go" data-p="S14">storno</button><button class="b f-act" style="grid-row:3;grid-column:2" data-a="o35">export</button>')
+    .replace('<button class="b i-gry" data-a="ph" data-k="scoty">sčoty</button>', '<button class="b f-act" data-a="go" data-p="S15">sčoty</button>')
+    .replace(/<button class="b i-gry" style="grid-row:4;grid-column:2" data-a="ph" data-k="historie">historie<\/button>/, '<button class="b f-act" style="grid-row:4;grid-column:2" data-a="hist">historie</button>'); }
+
+/* ---------- 6. O-35 export ---------- */
+function dlCSV(fn, H, rows){ const q=v=>{ v=String(v??''); return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
+  const blob=new Blob(['\ufeff'+[H,...rows].map(r=>r.map(q).join(';')).join('\r\n')], {type:'text/csv'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=fn; document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000); }
+const s15fn = what => { const sc=s15scope(); return `carky-${what}-${norm(sc.id?setName(sc.id):'celkem').replace(/[^a-z0-9]+/g,'-')}-${U.s15t||'vse'}-${new Date().toLocaleDateString('sv')}.csv`; };
+const nC = x => String(x).replace('.',',');
+const EXP = {
+  obj:['objednávky a platby', 'všechny položky v množině a období (host, bar, cena, zaplaceno, odepsáno, storno)', () => { const c=s15calc(), from=c.from, inB=x=>c.sc.bars.includes(x);
+    const L=D.log.filter(l=>l.type==='objednávka' && !l.deleted && inB(l.bar) && l.ts>=from);
+    const P=D.pays.filter(p=>!p.deleted && inB(p.bar) && p.ts>=from);
+    dlCSV(s15fn('objednavky'), ['čas','záznam','host','bar','položka','množství','ks','cena','celkem','zaplaceno','odepsáno','storno','placeno na baru'],
+      [...L.map(l=>[fdtY(l.ts),'objednávka',guest(l.guestId)?.name||'bez hosta',setName(l.bar),l.name,l.label,l.ks,nC(l.price),nC(l.ks*l.price),l.paid?'ano':'',l.odpis?'ano':'',l.storno?'ano':'',l.paidBar?setName(l.paidBar):'']),
+       ...P.map(p=>[fdtY(p.ts),p.kind||'platba',guest(p.guestId)?.name||'',setName(p.bar),'','','','',nC(p.amount),'','','',''])]); return L.length+P.length; }],
+  scoty:['sčoty', 'souhrn (tržba, zaplaceno, lístky, dluhy, odpisy…) + prodej po položkách', () => { const c=s15calc();
+    const R=[['množina',c.sc.name,'',''],['období',S15T.find(x=>x[0]===(U.s15t||'vse'))[1],'',''],['tržba',nC(c.trzba),'',''],['zaplaceno',nC(c.zapl),'',''],['přijato na barech',nC(c.prij),'',''],['otevřené lístky',nC(c.otevr),'',''],['dluhy',nC(c.dluh),'',''],['odepsáno',nC(c.odpis),'',''],['vstupné',nC(c.vst),'',''],['režie náklady',c.sc.withH?nC(c.rezN):'','',''],['převody',nC(c.prevKc),'',''],['ztráty z převodů',nC(c.ztrKc),'',''],['','','',''],['položka','ks','objem','Kč'],
+      ...c.items.map(i=>[i.name+' '+i.label, i.ks, nC(Math.round(i.vol*100)/100), nC(i.kc)])];
+    dlCSV(s15fn('scoty'), ['údaj','hodnota','',''], R); return R.length; }],
+  sklad:['sklad', 'stav skladu zvolené množiny včetně podřízených (jako S-12 → export)', () => { s12csv(); return -1; }],
+  prev:['převody', 'převody z / do množiny, ceny, zaplaceno, ztráty', () => { const c=s15calc();
+    dlCSV(s15fn('prevody'), ['čas','pití','počet','načatý','objem','z','do','cena','zaplaceno','ztráta (objem)','ztráta Kč','schválil'],
+      c.mv.map(m=>[fdtY(m.ts), product(m.pid)?.name||'?', m.nac?'':m.ks, m.nac?'ano':'', nC(m.vol||0), setLong(m.from), setLong(m.to), nC(m.cena||0), m.paid?'ano':'', nC(m.ztrata||0), nC(m.ztrataKc||0), m.by||''])); return c.mv.length; }],
+  dluhy:['dluhy', 'nezaplacené uzavřené lístky hostů (bar, od–do, zbývá)', () => { const sc=s15scope(), R=[];
+    for (const g of D.guests.filter(g=>!g.deleted)) for (const s of debtsOf(g.id)) if (!s.lastBar || sc.bars.includes(s.lastBar)) R.push([g.name, setName(s.lastBar), fdtY(s.first), fdtY(s.last), nC(s.rest)]);
+    dlCSV(s15fn('dluhy'), ['host','bar','od','do','zbývá Kč'], R); return R.length; }],
+  hoste:['hosté', 'všichni hosté: role, skla, útrata v množině a období, nezaplaceno, dluh', () => { const c=s15calc(), by={}; for (const o of c.hosts) by[o.g]=o;
+    const R=D.guests.filter(g=>!g.deleted).map(g=>[g.name, g.alias||'', roleTxt(g), (g.glasses||[]).length, nC(by[g.id]?.kc||0), nC((by[g.id]?.kc||0)-(by[g.id]?.zapl||0)), nC(debtTotal(g.id))]);
+    dlCSV(s15fn('hoste'), ['host','alias','role','skla','útrata','nezaplaceno','dluh celkem'], R); return R.length; }],
+  zal:['celá záloha dat', 'všechna data terminálu (soubor .json – lze načíst zpět v NASTAVENÍ → načíst soubor)', () => { saveSyncFile(false); return -1; }],
+};
+MODALS.O35 = m => { const sc=s15scope(), S=sc.S, mode=S.mode, t=U.s15t||'vse';
+  const selB = (v, lbl, id) => `<button class="b f-drk ${mode===v?'on2':''}" data-a="s12mode" data-v="${v}">${lbl}${id?`<br><small>${esc(setName(id))} ▾</small>`:''}</button>`;
+  return win('f-grn', `export <small>O-35 · ${esc(sc.name)}</small>`,
+    `<div class="s12sel">${selB('celkem','celkem')}${selB('H','hospoda', S.H)}${selB('P','pořadatel', S.P)}${selB('A','akce', S.A)}${selB('B','bar', S.B)}</div>
+     <div class="tabs" style="grid-template-columns:repeat(4,1fr);margin:6px 0">${S15T.map(([k,l])=>`<button class="b f-drk cen ${t===k?'on2':''}" data-a="s15t" data-v="${k}">${l}</button>`).join('')}</div>
+     <div class="o35l">${Object.entries(EXP).map(([k,[l,d]])=>`<button class="b i-grn" data-a="o35do" data-k="${k}"><b>${l}</b> <small>${k==='zal'?'.json':'.csv'}</small><br><small>${d}</small></button>`).join('')}</div>
+     <div class="muted cen" style="font-size:.8rem;margin-top:4px">soubory CSV (středník, UTF-8) se otevřou v Excelu / LibreOffice · aplikace pro Android ukládá do Stažené soubory / Carky</div>`,
+    `<div class="wbtns" style="grid-template-columns:1fr"><button class="b i-red" data-a="close">pryč</button></div>`); };
+A.o35 = function(){ openM({t:'O35'}); };
+A.o35do = function(b){ const e=EXP[b.dataset.k]; let n; try { n=e[2](); } catch(x){ toast('❌ Export selhal: '+esc(x.message)); return; }
+  if (n>=0) toast(`💾 Export „${esc(e[0])}“: ${n} řádků (${esc(s15scope().name)}).`, 3500); };
+
+/* ---------- 7. historie = S-14 bez storna, i „vše“ ---------- */
+A.hist = function(){ U.histMode=true; U.stH=U.stH||48; go('S14'); };
+{ const _g = A.go; A.go = function(b,e){ U.histMode=false; return _g.call(A,b,e); }; }
+{ const _s14 = PAGES.S14; PAGES.S14 = () => { if (!U.histMode) return _s14().replace(/<button class="b i-red cen [^"]*" data-a="stH" data-v="99999">[^<]*<\/button>/, '');
+    const h=U.stH||48; return _s14().replace('storno – poslední aktivity', 'historie – všechny aktivity').replaceAll('f-red','f-act').replaceAll('i-red','i-yel').replace('<button class="b f-act" data-a="back">pryč', '<button class="b f-red" data-a="back">pryč')
+      .replace('</div>', '</div>')
+      .replace(/(data-a="stH" data-v="168">7 d<\/button>)/, `$1<button class="b i-yel cen ${h===99999?'on2':''}" data-a="stH" data-v="99999">vše</button>`)
+      .replace('repeat(4,1fr) repeat(4,.7fr)', 'repeat(4,1fr) repeat(5,.6fr)').replace('<div class="fr f-act" style="flex:1;min-height:0">', '<div class="fr f-act" style="flex:1;min-height:0"><div class="wbtns" style="grid-template-columns:1fr 1fr;margin-bottom:6px"><button class="b f-red" style="color:#fff" data-a="go" data-p="S14">storno ›</button><button class="b f-grn" data-a="o35">export ›</button></div>'); }; }
+{ const _o = MODALS.O28; MODALS.O28 = m => { const h=_o(m); return U.histMode ? h.replace(/<button class="b f-red[^"]*" data-a="stDo"[^>]*>[\s\S]*?<\/button>/, '').replace('storno <small>O-28</small>', 'záznam <small>O-28 · historie</small>').replace('<div class="wbtns">', '<div class="wbtns" style="grid-template-columns:1fr">') : h; }; }
+
+{ const _m10 = migrateV10; migrateV10 = function(){ _m10(); migrateV128(); }; }
 /* ---------------- start ---------------- */
 D = load(); seedV9(); migrateV10(); save(); applyLoc(); Readers.init();
 if (capMissing().length) U.modals.push({t:'O19'});            // O-19 při startu jen když něco chybí
