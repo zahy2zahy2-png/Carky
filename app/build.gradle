@@ -3,15 +3,24 @@ plugins { id 'com.android.application' }
 android {
     namespace 'cz.carky.terminal'
     compileSdk 34
+    signingConfigs {
+        carky {                       // pevný klíč v repozitáři – každá nová verze se nainstaluje přes starou a data zůstanou
+            storeFile file('carky.keystore')
+            storePassword 'carky123'
+            keyAlias 'carky'
+            keyPassword 'carky123'
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.carky }
+        release { signingConfig signingConfigs.carky; minifyEnabled false }
+    }
     defaultConfig {
         applicationId 'cz.carky.terminal'
         minSdk 21
         targetSdk 34
-        versionCode 1
-        versionName '12.7'
-    }
-    buildTypes {
-        release { minifyEnabled false }
+        versionCode 2
+        versionName '12.8'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
