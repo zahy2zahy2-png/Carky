@@ -3529,7 +3529,7 @@ function seedV9(){
    O-17 čtečky (ESP32-C3 + 2× RC522, ID → funkce, jedna čtečka / kombi), O-16 sklo u pípy,
    osvětlení čteček (LED), ovladač čtečky přes Web Serial, start „načisto“, vypínatelná simulace
    ========================================================= */
-const APP_VER = '12.8', APP_DATE = '2026-12-24', FW_MIN = '1.1';
+const APP_VER = '12.10', APP_DATE = '2026-12-24', FW_MIN = '1.1';
 const verLt = (a,b) => { const x=String(a).split('.').map(Number), y=String(b).split('.').map(Number); for (let i=0;i<Math.max(x.length,y.length);i++){ if ((x[i]||0)!==(y[i]||0)) return (x[i]||0)<(y[i]||0); } return false; };   /* 10.1: číselné porovnání verzí (kontrola 2.11) */
 document.title = `Čárky – DEMO v${APP_VER}`;
 document.head.insertAdjacentHTML('beforeend', `<style>
@@ -5279,6 +5279,120 @@ A.hist = function(){ U.histMode=true; U.stH=U.stH||48; go('S14'); };
 { const _o = MODALS.O28; MODALS.O28 = m => { const h=_o(m); return U.histMode ? h.replace(/<button class="b f-red[^"]*" data-a="stDo"[^>]*>[\s\S]*?<\/button>/, '').replace('storno <small>O-28</small>', 'záznam <small>O-28 · historie</small>').replace('<div class="wbtns">', '<div class="wbtns" style="grid-template-columns:1fr">') : h; }; }
 
 { const _m10 = migrateV10; migrateV10 = function(){ _m10(); migrateV128(); }; }
+/* =========================================================
+   v12.9 (28. 12. 2026) – diskuse-2026-12-28-S07-jedna-akce.md
+   v hospodě otevřená nejvýš 1 akce · S-07 odsazený strom, bez „ks na skladě“ · tlačítko POUŽÍVAT
+   nová hospoda / akce hned použitelná
+   ========================================================= */
+document.head.insertAdjacentHTML('beforeend', `<style>
+.s7r{grid-template-columns:52px 1fr!important}
+.s7r.l1{margin-left:46px}.s7r.l2{margin-left:92px}.s7r.l3{margin-left:138px}
+.s7r .s7n{padding-left:12px!important;border-left:6px solid transparent}
+.s7r.l1 .s7n{border-left-color:#c79a2a}.s7r.l2 .s7n{border-left-color:#8f6a12}.s7r.l3 .s7n{border-left-color:#5a420a}
+.s7st{margin-left:auto;font-size:.8rem;font-weight:800;padding:3px 10px;border-radius:999px;background:#0001;white-space:nowrap}
+.s7st.on{background:#2f7d1f;color:#fff}.s7st.off{background:#8884;color:#555}.s7st.zv{background:#b22;color:#fff}
+.s7r.dim .s7n{opacity:.6}
+.s7tools{grid-template-columns:1fr 1fr 1fr 1fr 1.6fr!important}
+.s7use{font-size:1.25rem!important;font-weight:900}
+</style>`);
+
+const akceOpen = a => a && !a.deleted && !a.closed;
+const barOpen = b => b && !b.deleted && !b.closed && akceOpen(akceOf(b.akce));
+const openAkceOf = hid => D.akce.find(a=>a.hospoda===hid && akceOpen(a));
+const hospOfSet = id => { const k=setKind(id); if (k==='hospoda') return id; if (k==='pořadatel') return porOf(id).hospoda; if (k==='akce') return akceOf(id).hospoda; if (k==='bar') return akceOf(barOf(id).akce)?.hospoda; return ''; };
+const firstBar = aid => D.bary.find(b=>b.akce===aid && !b.deleted && !b.closed) || D.bary.find(b=>b.akce===aid && !b.deleted);
+
+/* zavření akce podle pravidel v11/v12 (lístky jejích barů → Dluhy, sklad akce lze přeřadit na pořadatele) */
+function closeAkceRule(a){ const t=now(); a.closed=true; a.closedTs=t; stamp(a);
+  D.cfg.closesB=[...(D.cfg.closesB||[]), {ts:t, bars:D.bary.filter(x=>x.akce===a.id).map(x=>x.id)}]; stamp(D.cfg); }
+function openAkceRule(a){ const h=D.hospody.find(x=>x.id===a.hospoda), old=D.akce.filter(x=>x.id!==a.id && x.hospoda===a.hospoda && akceOpen(x));
+  for (const o of old) closeAkceRule(o);
+  if (h && h.closed){ h.closed=false; h.closedTs=null; stamp(h); }
+  a.closed=false; a.closedTs=null; stamp(a); return old; }
+/* O-31 „Otevřít… akci“ také zavře jinou otevřenou akci hospody */
+{ const _dc = doClose; doClose = function(k, close){ if (k==='A' && !close){ const a=curAkce(); if (a){ const old=openAkceRule(a); save(); toast(`Otevřeno: ${esc(a.name)}${old.length?` · zavřeno: ${old.map(o=>esc(o.name)).join(', ')}`:''}.`, 3500); return; } } return _dc(k, close); }; }
+
+function migrateV129(){ if (D.v129) return; D.v129=1; const cb=curBarId(), ca=barOf(cb)?.akce;
+  for (const h of D.hospody.filter(x=>!x.deleted)){ const op=D.akce.filter(a=>a.hospoda===h.id && akceOpen(a)); if (op.length<2) continue;
+    const keep = op.find(a=>a.id===ca) || op[0]; for (const a of op) if (a!==keep){ a.closed=true; a.closedTs=now(); stamp(a); } } }
+{ const _m10 = migrateV10; migrateV10 = function(){ _m10(); migrateV129(); }; }
+
+PAGES.S07 = () => { const cb=curBarId(), sel=U.s7sel && s7rec(U.s7sel) && !s7rec(U.s7sel).deleted ? U.s7sel : '', shut=U.s7shut||(U.s7shut=new Set()), rows=[];
+  const stat = o => { const k=setKind(o.id);
+    if (k==='hospoda') return o.closed ? '<span class="s7st zv">ZAVŘENO</span>' : '<span class="s7st on">OTEVŘENO</span>';
+    if (k==='akce') return akceOpen(o) ? '<span class="s7st on">OTEVŘENO</span>' : '<span class="s7st off">zavřeno</span>';
+    if (k==='bar') return barOpen(o) ? '<span class="s7st on">OTEVŘENO</span>' : '<span class="s7st off">zavřeno</span>';
+    return ''; };
+  const walk = (o, lvl) => { const k=setKind(o.id), kids=s7kids(o.id), open=!shut.has(o.id), act = o.id===cb || (k!=='bar' && chainOf(cb).includes(o.id));
+    const dim = (k==='akce' && !akceOpen(o)) || (k==='bar' && !barOpen(o));
+    rows.push(`<div class="s7r l${Math.min(lvl,3)} ${sel===o.id?'sel':''} ${dim?'dim':''}"><button class="b i-yel cen" data-a="s7tog" data-id="${o.id}" ${kids.length?'':'disabled style="opacity:.35"'}>${kids.length?(open?'▾':'▸'):'·'}</button>
+      <button class="b ${o.id===cb?'f-grn':'i-yel'} s7n" data-a="s7sel" data-id="${o.id}"><span class="ico">${S7ICO[k]}</span><span><b>${esc(o.name)}</b> <small>${k}${act?' · ✔ používá tento tablet':''}</small></span>${stat(o)}</button></div>`);
+    if (open) for (const c of kids) walk(c, lvl+1); };
+  for (const h of D.hospody.filter(x=>!x.deleted)) walk(h, 0);
+  const sk = sel ? setKind(sel) : '', del = U.armed==='s7del', use = U.armed==='s7use';
+  let useTxt = 'vyberte řádek';
+  if (sel){ if (sk==='bar') useTxt = sel===cb ? 'už ho používá tento tablet' : !akceOpen(akceOf(barOf(sel).akce)) ? `otevře akci ${esc(setName(barOf(sel).akce))}` : esc(setName(sel));
+    else if (sk==='akce') useTxt = akceOpen(s7rec(sel)) ? `bar ${esc(setName(firstBar(sel)?.id)||'—')}` : `otevře ji${openAkceOf(s7rec(sel).hospoda)?` · zavře ${esc(openAkceOf(s7rec(sel).hospoda).name)}`:''}`;
+    else { const oa=openAkceOf(hospOfSet(sel)); useTxt = sk==='pořadatel' ? (oa && oa.por===sel ? esc(oa.name) : 'vyberte jeho akci') : oa ? `akce ${esc(oa.name)}` : 'nemá otevřenou akci – vyberte akci'; } }
+  const tools = `<div class="s7tools">
+     <button class="b f-grn" data-a="s7add">+ přidat<small>${S7ADD[sk]}${sel?' · do: '+esc(sk==='bar'?setName(parentOf(sel)):setName(sel)):''}</small></button>
+     <button class="b f-red ${del?'armed':''}" style="color:#fff" data-a="s7del" ${sel?'':'disabled'}>${del?'OPRAVDU odebrat? (2/2)':'odebrat (1/2)'}<small>${sel?esc(setName(sel)):'vyberte řádek'}</small></button>
+     <button class="b i-yel" data-a="s7ren2" ${sel?'':'disabled'}>přejmenovat<small>${sel?esc(setName(sel)):'vyberte řádek'}</small></button>
+     <button class="b i-yel" data-a="s7copy" ${sel?'':'disabled'}>kopírovat<small>${sel?'i s podřízenými a cenami':'vyberte řádek'}</small></button>
+     <button class="b f-grn s7use ${use?'armed':''}" data-a="s7use" ${sel?'':'disabled'}>${use?'OPRAVDU přepnout? (2/2)':'POUŽÍVAT'}<small style="font-size:.8rem;font-weight:400">${useTxt}</small></button></div>`;
+  return statusBar() + pageHead('f-yel', 'hospoda / pořadatel / akce / bar', 'S-07', `<div class="b i-yel" style="min-height:36px">klepnutí = výběr řádku · POUŽÍVAT = tento tablet bude prodávat na vybraném baru (akci, hospodě) · v hospodě je otevřená jen 1 akce – přepnutím se stará zavře (lístky → Dluhy)</div>`) +
+    `<div class="fr f-yel" style="flex:1;min-height:0;display:flex;flex-direction:column"><div class="list scroll" style="flex:1">${rows.join('')}</div>${tools}</div>` + bottomBack(); };
+
+ARMKEEP.add('s7use');
+A.s7sel = function(b){ U.s7sel=b.dataset.id; U.armed=null; render(); };   // klepnutí vždy vybere (nezruší výběr)
+function s7useBar(b, msg){ LOC.bar=b.id; saveLoc(); applyBar(); resetOrder(); save();
+  toast(`✔ Tento tablet používá: ${esc(setName(akceOf(b.akce)?.hospoda))} · ${esc(setName(b.akce))} · bar ${esc(b.name)}${msg||''}`, 4000); render(); }
+A.s7use = function(){ const id=U.s7sel; if (!id || !guard('edit')) return; const k=setKind(id), r=s7rec(id);
+  const switchTo = (a, bar) => { const need2 = !akceOpen(a) && !!openAkceOf(a.hospoda);
+    const go = () => { const was=akceOpen(a), old = was ? [] : openAkceRule(a); let b = bar || firstBar(a.id);
+      if (!b){ b={id:newId('B'), akce:a.id, name:'Bar 1'}; D.bary.push(stamp(b)); }
+      if (b.closed){ b.closed=false; b.closedTs=null; stamp(b); }
+      s7useBar(b, old.length ? ` · otevřeno ${esc(a.name)}, zavřeno ${old.map(o=>esc(o.name)).join(', ')} (lístky → Dluhy)` : was ? '' : ` · otevřeno ${esc(a.name)}`);
+      const stockOld = old.find(o => D.stock.some(x=>!x.deleted && x.owner===o.id && (x.state==='na skladě' || x.state==='otevřeno')));
+      if (stockOld && parentOf(stockOld.id)){ o30open(stockOld.id, parentOf(stockOld.id), '', true); toast(`Sklad akce ${esc(stockOld.name)} lze přeřadit na ${esc(setLong(parentOf(stockOld.id)))} – zkontrolujte a potvrďte (nebo „pryč“).`, 4500); } };
+    if (need2) arm('s7use', go); else go(); };
+  if (k==='bar'){ if (id===curBarId()){ toast('Tento bar už tablet používá.'); return; } return switchTo(akceOf(r.akce), r); }
+  if (k==='akce') return switchTo(r, null);
+  const oa = openAkceOf(hospOfSet(id));
+  if (k==='pořadatel'){ if (oa && oa.por===id) return switchTo(oa, null); toast('Pořadatel nemá otevřenou akci – vyberte jeho akci a dejte POUŽÍVAT.', 3500); return; }
+  if (!oa){ toast('Hospoda nemá otevřenou akci – rozbalte ji, vyberte akci a dejte POUŽÍVAT.', 3500); return; }
+  switchTo(oa, null); };
+
+/* nová hospoda = rovnou pořadatel + akce + bar; nová akce = rovnou bar */
+A.s7add = function(){ if (!guard('edit')) return; need('role', () => { const sel=U.s7sel && s7rec(U.s7sel) ? U.s7sel : '', k=sel?setKind(sel):''; let r;
+    D.poradatele=D.poradatele||[];
+    if (!k){ r=stamp({id:newId('H'), name:'Nová hospoda'}); D.hospody.push(r); const p=stamp({id:newId('P'), hospoda:r.id, name:'vlastní provoz'}); D.poradatele.push(p);
+      const a=stamp({id:newId('A'), hospoda:r.id, por:p.id, name:'Běžný provoz'}); D.akce.push(a); D.bary.push(stamp({id:newId('B'), akce:a.id, name:'Výčep'})); }
+    else if (k==='hospoda'){ r=stamp({id:newId('P'), hospoda:sel, name:'Nový pořadatel'}); D.poradatele.push(r); }
+    else if (k==='pořadatel'){ const h=porOf(sel).hospoda; r=stamp({id:newId('A'), hospoda:h, por:sel, name:'Nová akce', closed:!!openAkceOf(h)}); D.akce.push(r); D.bary.push(stamp({id:newId('B'), akce:r.id, name:'Bar 1'})); }
+    else { const a = k==='akce' ? sel : barOf(sel).akce; r=stamp({id:newId('B'), akce:a, name:'Nový bar'}); D.bary.push(r); }
+    const up=parentOf(r.id); if (up) U.s7shut?.delete(up); U.s7sel=r.id; save();
+    openText({title:`název – nový ${setKind(r.id)}${!k?' (založí se i pořadatel „vlastní provoz“, akce „Běžný provoz“ a bar „Výčep“)':k==='pořadatel'?' (založí se i bar „Bar 1“)':''}`, value:r.name, ok:'ulož', kind:'s7ren', id:r.id, cap:true}); }); };
+S7ADD[''] = 'hospodu (+ akce a bar)'; S7ADD['pořadatel'] = 'akci (+ bar)';
+/* =========================================================
+   v12.10 (28. 12. 2026): filtr dotyku proti „prokliknutí“ (celá aplikace)
+   – po otevření / zavření okna nebo změně stránky se klepnutí ignorují (výchozí 400 ms, S-08)
+   – potvrzení na 2 klepnutí platí, jen když druhé přijde až po této době (dvojklep omylem nepotvrdí)
+   ========================================================= */
+let TAP_T = 0;
+const TAP_FREE = new Set(['key','kbclose','kbShift','kbMode']);       // klávesnice – rychlé psaní nefiltrovat
+const tapMs = () => LOC.tapF ?? 400;
+let TAP_SIG = '';
+{ const _r = render; render = function(){ _r(); const s=`${U.page}|${U.modals.length}|${(U.modals.at(-1)||{}).t||''}`; if (s!==TAP_SIG){ TAP_SIG=s; TAP_T=performance.now(); } }; }
+document.addEventListener('click', e => { if (!e.isTrusted) return; const ms=tapMs(); if (!ms) return;
+  const el = e.target.closest && e.target.closest('[data-a]'); if (el && TAP_FREE.has(el.dataset.a)) return;
+  if (performance.now() - TAP_T < ms){ e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+{ const _arm = arm; arm = function(key, fn){ const t=performance.now();
+    if (U.armed===key && t - (U._armAt||0) < tapMs()) return;           // druhé klepnutí moc brzy = nic
+    if (U.armed!==key) U._armAt = t; return _arm(key, fn); }; }
+{ const _s8 = PAGES.S08; PAGES.S08 = () => _s8().replace('<div class="ftitle">zvuky a displej</div><div class="setgrid">',
+    `<div class="ftitle">zvuky a displej</div><div class="setgrid">${setBtn('filtr dotyku (proti prokliknutí do dalšího okna)', tapMs() ? tapMs()+' ms' : 'VYPNUTO', 'tapF')}`); }
+A.tapF = function(){ const o=[0,250,400,600,800], i=o.indexOf(tapMs()); LOC.tapF = o[(i+1)%o.length]; saveLoc(); render(); };
 /* ---------------- start ---------------- */
 D = load(); seedV9(); migrateV10(); save(); applyLoc(); Readers.init();
 if (capMissing().length) U.modals.push({t:'O19'});            // O-19 při startu jen když něco chybí
