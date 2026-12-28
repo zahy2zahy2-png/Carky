@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- čtečky Čárky: po připojení se Android nabídne otevřít aplikaci Čárky (a s „vždy“ už se neptá) -->
+<resources>
+    <usb-device vendor-id="1155" />   <!-- 0x0483 STMicroelectronics (STM32 Black Pill, USB CDC) -->
+    <usb-device vendor-id="12346" />  <!-- 0x303A Espressif (ESP32-C3, nativní USB) -->
+    <usb-device vendor-id="4292" />   <!-- 0x10C4 Silicon Labs CP210x (ESP-WROOM-32) -->
+    <usb-device vendor-id="6790" />   <!-- 0x1A86 WCH CH340 / CH9102 (ESP32D) -->
+</resources>
