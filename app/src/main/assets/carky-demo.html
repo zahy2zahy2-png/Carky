@@ -3529,7 +3529,7 @@ function seedV9(){
    O-17 čtečky (ESP32-C3 + 2× RC522, ID → funkce, jedna čtečka / kombi), O-16 sklo u pípy,
    osvětlení čteček (LED), ovladač čtečky přes Web Serial, start „načisto“, vypínatelná simulace
    ========================================================= */
-const APP_VER = '12.10', APP_DATE = '2026-12-24', FW_MIN = '1.1';
+const APP_VER = '12.11', APP_DATE = '2026-12-24', FW_MIN = '1.1';
 const verLt = (a,b) => { const x=String(a).split('.').map(Number), y=String(b).split('.').map(Number); for (let i=0;i<Math.max(x.length,y.length);i++){ if ((x[i]||0)!==(y[i]||0)) return (x[i]||0)<(y[i]||0); } return false; };   /* 10.1: číselné porovnání verzí (kontrola 2.11) */
 document.title = `Čárky – DEMO v${APP_VER}`;
 document.head.insertAdjacentHTML('beforeend', `<style>
@@ -5381,7 +5381,7 @@ S7ADD[''] = 'hospodu (+ akce a bar)'; S7ADD['pořadatel'] = 'akci (+ bar)';
    ========================================================= */
 let TAP_T = 0;
 const TAP_FREE = new Set(['key','kbclose','kbShift','kbMode']);       // klávesnice – rychlé psaní nefiltrovat
-const tapMs = () => LOC.tapF ?? 400;
+let tapMs = () => LOC.tapF ?? 400;
 let TAP_SIG = '';
 { const _r = render; render = function(){ _r(); const s=`${U.page}|${U.modals.length}|${(U.modals.at(-1)||{}).t||''}`; if (s!==TAP_SIG){ TAP_SIG=s; TAP_T=performance.now(); } }; }
 document.addEventListener('click', e => { if (!e.isTrusted) return; const ms=tapMs(); if (!ms) return;
@@ -5393,6 +5393,26 @@ document.addEventListener('click', e => { if (!e.isTrusted) return; const ms=tap
 { const _s8 = PAGES.S08; PAGES.S08 = () => _s8().replace('<div class="ftitle">zvuky a displej</div><div class="setgrid">',
     `<div class="ftitle">zvuky a displej</div><div class="setgrid">${setBtn('filtr dotyku (proti prokliknutí do dalšího okna)', tapMs() ? tapMs()+' ms' : 'VYPNUTO', 'tapF')}`); }
 A.tapF = function(){ const o=[0,250,400,600,800], i=o.indexOf(tapMs()); LOC.tapF = o[(i+1)%o.length]; saveLoc(); render(); };
+/* =========================================================
+   v12.11 (28. 12. 2026): pauza pro dotyk po KAŽDÉM okně O-xx (otevření i zavření) a změně stránky
+   – na dobu pauzy se přes celou obrazovku položí neviditelný štít: dotyk nedopadne na nic pod ním
+   – klepnutí, jehož dotyk začal ještě před změnou okna, se zahodí vždy (i po pauze)
+   – výchozí pauza 600 ms (S-08 → zvuky a displej → pauza dotyku po okně)
+   ========================================================= */
+document.body.insertAdjacentHTML('beforeend', '<div id="tapshield" style="position:fixed;inset:0;z-index:2147483647;display:none;background:transparent;touch-action:none"></div>');
+let DOWN_T = 0, SHIELD_TO = null;
+const tapMs2 = () => LOC.tapF ?? 600;
+function tapShield(){ const ms=tapMs2(); if (!ms) return; const s=document.getElementById('tapshield'); if (!s) return;
+  s.style.display='block'; clearTimeout(SHIELD_TO); SHIELD_TO=setTimeout(()=>{ s.style.display='none'; }, ms); }
+{ const _r = render; render = function(){ const before=TAP_SIG; _r(); if (TAP_SIG!==before) tapShield(); }; }
+for (const ev of ['pointerdown','touchstart','mousedown']) document.addEventListener(ev, e => { if (e.isTrusted) DOWN_T = performance.now(); }, {capture:true, passive:true});
+document.addEventListener('click', e => { if (!e.isTrusted || !tapMs2()) return;
+  if (e.target && e.target.id==='tapshield'){ e.stopImmediatePropagation(); e.preventDefault(); return; }
+  if (DOWN_T && DOWN_T < TAP_T){ e.stopImmediatePropagation(); e.preventDefault(); } }, true);   // dotyk začal před změnou okna
+for (const ev of ['pointerdown','touchstart','mousedown']) document.addEventListener(ev, e => { if (e.target && e.target.id==='tapshield'){ e.stopImmediatePropagation(); if (ev!=='touchstart') e.preventDefault(); } }, true);
+tapMs = tapMs2;
+A.tapF = function(){ const o=[0,300,600,900,1200], i=o.indexOf(tapMs2()); LOC.tapF = o[(i+1)%o.length]; saveLoc(); render(); };
+{ const _s8 = PAGES.S08; PAGES.S08 = () => _s8().replace('filtr dotyku (proti prokliknutí do dalšího okna)', 'pauza dotyku po každém okně O-xx a změně stránky'); }
 /* ---------------- start ---------------- */
 D = load(); seedV9(); migrateV10(); save(); applyLoc(); Readers.init();
 if (capMissing().length) U.modals.push({t:'O19'});            // O-19 při startu jen když něco chybí
